@@ -9,6 +9,12 @@
 | [ESP32-S3 触屏面板](firmware/esp32-s3) | 关节控制与 3D 姿态预览；Windows 端接收录音并转写，按工具调用结果在屏幕上确认动作 | ESP-IDF、C、USB CDC、UART、Whisper、DeepSeek、MCP |
 | [STM32F407 触屏面板](firmware/stm32f407) | LVGL 触屏界面、机械臂姿态显示和 USART2 驱动通信 | C、STM32 HAL、LVGL、CMake |
 
+## 六轴机械臂整机模型
+
+下图展示底座和 J1–J6 关节在零位的整体装配关系。
+
+![六轴机械臂整机模型，展示底座与 J1–J6 关节的装配关系](docs/images/stm32-zero-pose.png)
+
 ## 运行桌面演示
 
 在 Windows 安装 Python 3.11+ 和 Node.js，从仓库根目录运行以下 PowerShell 命令。上位机默认使用离线仿真。
@@ -24,8 +30,6 @@ python './desktop/6轴机械臂/main.py' --viewer
 ## STM32F407 屏幕姿态预览
 
 ![STM32F407 控制面板显示机械臂 3D 姿态](docs/images/stm32-lcd-preview.png)
-
-[屏幕零位预览](docs/images/stm32-zero-pose.png)
 
 ## 依赖与许可
 
