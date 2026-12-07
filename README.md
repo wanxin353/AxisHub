@@ -11,9 +11,9 @@
 
 ## 六轴机械臂整机模型
 
-下图展示底座和 J1–J6 关节在零位的整体装配关系。
+SolidWorks 整机装配图展示了底座、关节连接件与步进电机的安装关系。
 
-![六轴机械臂整机模型，展示底座与 J1–J6 关节的装配关系](docs/images/stm32-zero-pose.png)
+![AxisHub 衡枢六轴机械臂 SolidWorks 整机装配图](docs/images/solidworks-full-assembly.png)
 
 ## 运行桌面演示
 
