@@ -21,7 +21,7 @@ python './desktop/6轴机械臂/main.py' --viewer
 
 单独运行 URDF 工作台可执行 `node './desktop/URDF查看器/server.cjs'`。上位机串口配置、自动化测试和实机接线说明见[桌面上位机文档](desktop/6轴机械臂/README.md)。
 
-## STM32F407 屏幕实拍
+## STM32F407 屏幕姿态预览
 
 ![STM32F407 控制面板显示机械臂 3D 姿态](docs/images/stm32-lcd-preview.png)
 

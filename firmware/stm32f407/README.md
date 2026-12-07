@@ -17,4 +17,4 @@ cmake --build --preset Release
 
 输出为 `build/Release/axishub.elf` 和 `build/Release/axishub.bin`。
 
-[屏幕实拍](../../docs/images/stm32-lcd-preview.png) · [零位预览](../../docs/images/stm32-zero-pose.png)
+[屏幕姿态预览](../../docs/images/stm32-lcd-preview.png) · [零位预览](../../docs/images/stm32-zero-pose.png)
