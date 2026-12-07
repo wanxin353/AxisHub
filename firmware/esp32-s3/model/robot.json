@@ -1,0 +1,90 @@
+{
+  "buses": [
+    {
+      "name": "A",
+      "port": "COM5",
+      "baudrate": 115200,
+      "checksum": "fixed"
+    }
+  ],
+  "axes": [
+    {
+      "name": "J1",
+      "address": 1,
+      "bus": "A",
+      "ratio": 10.0,
+      "direction": 1,
+      "zero_motor_deg": 20.1,
+      "min_deg": -30.0,
+      "max_deg": 30.0,
+      "max_speed_deg_s": 5.0,
+      "max_accel_deg_s2": 10.0,
+      "max_motor_rpm": 300.0
+    },
+    {
+      "name": "J2",
+      "address": 2,
+      "bus": "A",
+      "ratio": 100.0,
+      "direction": 1,
+      "zero_motor_deg": 7551.2,
+      "min_deg": -30.0,
+      "max_deg": 30.0,
+      "max_speed_deg_s": 5.0,
+      "max_accel_deg_s2": 10.0,
+      "max_motor_rpm": 300.0
+    },
+    {
+      "name": "J3",
+      "address": 3,
+      "bus": "A",
+      "ratio": 50.0,
+      "direction": 1,
+      "zero_motor_deg": -4818.3,
+      "min_deg": -30.0,
+      "max_deg": 30.0,
+      "max_speed_deg_s": 5.0,
+      "max_accel_deg_s2": 10.0,
+      "max_motor_rpm": 300.0
+    },
+    {
+      "name": "J4",
+      "address": 4,
+      "bus": "A",
+      "ratio": 50.0,
+      "direction": 1,
+      "zero_motor_deg": 140.0,
+      "min_deg": -30.0,
+      "max_deg": 30.0,
+      "max_speed_deg_s": 5.0,
+      "max_accel_deg_s2": 10.0,
+      "max_motor_rpm": 300.0
+    },
+    {
+      "name": "J5",
+      "address": 5,
+      "bus": "A",
+      "ratio": 25.0,
+      "direction": 1,
+      "zero_motor_deg": -136.8,
+      "min_deg": -30.0,
+      "max_deg": 30.0,
+      "max_speed_deg_s": 5.0,
+      "max_accel_deg_s2": 10.0,
+      "max_motor_rpm": 300.0
+    },
+    {
+      "name": "J6",
+      "address": 6,
+      "bus": "A",
+      "ratio": 10.0,
+      "direction": 1,
+      "zero_motor_deg": -564.2,
+      "min_deg": -30.0,
+      "max_deg": 30.0,
+      "max_speed_deg_s": 5.0,
+      "max_accel_deg_s2": 10.0,
+      "max_motor_rpm": 300.0
+    }
+  ]
+}

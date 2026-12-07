@@ -1,0 +1,96 @@
+{
+  "buses": [
+    {
+      "name": "A",
+      "port": "COM6",
+      "baudrate": 115200,
+      "checksum": "fixed"
+    }
+  ],
+  "axes": [
+    {
+      "name": "J1",
+      "address": 1,
+      "bus": "A",
+      "ratio": 10.0,
+      "direction": 1,
+      "zero_motor_deg": 0.0,
+      "min_deg": -90,
+      "max_deg": 90,
+      "max_speed_deg_s": 50,
+      "max_accel_deg_s2": 10,
+      "max_motor_rpm": 300,
+      "urdf_joint": "J1_joint"
+    },
+    {
+      "name": "J2",
+      "address": 2,
+      "bus": "A",
+      "ratio": 100.0,
+      "direction": 1,
+      "zero_motor_deg": 0.0,
+      "min_deg": -90,
+      "max_deg": 90,
+      "max_speed_deg_s": 20,
+      "max_accel_deg_s2": 10,
+      "max_motor_rpm": 300,
+      "urdf_joint": "J2_joint"
+    },
+    {
+      "name": "J3",
+      "address": 3,
+      "bus": "A",
+      "ratio": 50.0,
+      "direction": 1,
+      "zero_motor_deg": 0.0,
+      "min_deg": -90,
+      "max_deg": 90,
+      "max_speed_deg_s": 10,
+      "max_accel_deg_s2": 10,
+      "max_motor_rpm": 300,
+      "urdf_joint": "J3_joint"
+    },
+    {
+      "name": "J4",
+      "address": 4,
+      "bus": "A",
+      "ratio": 50.0,
+      "direction": 1,
+      "zero_motor_deg": 0.0,
+      "min_deg": -180,
+      "max_deg": 180,
+      "max_speed_deg_s": 10,
+      "max_accel_deg_s2": 10,
+      "max_motor_rpm": 300,
+      "urdf_joint": "J4_joint"
+    },
+    {
+      "name": "J5",
+      "address": 5,
+      "bus": "A",
+      "ratio": 25.0,
+      "direction": 1,
+      "zero_motor_deg": 0.0,
+      "min_deg": -90,
+      "max_deg": 90,
+      "max_speed_deg_s": 20,
+      "max_accel_deg_s2": 10,
+      "max_motor_rpm": 300,
+      "urdf_joint": "J5_joint"
+    },
+    {
+      "name": "J6",
+      "address": 6,
+      "bus": "A",
+      "ratio": 10.0,
+      "direction": 1,
+      "zero_motor_deg": 0.0,
+      "min_deg": -180,
+      "max_deg": 180,
+      "max_speed_deg_s": 50,
+      "max_accel_deg_s2": 10,
+      "max_motor_rpm": 300,
+      "urdf_joint": "J6_joint"
+    }
+  ]
+}
