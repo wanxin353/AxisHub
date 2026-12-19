@@ -13,7 +13,7 @@
 #define PORT UART_NUM_1
 enum { END = 0x6b, READY = 0x3b, STATUS = 0x3a, POSITION = 0x36, MOVE = 0xfd, STOP = 0xfe };
 typedef enum { CMD_MOVE, CMD_ZERO, CMD_ENABLE, CMD_DISABLE } command_kind_t;
-typedef struct { command_kind_t kind; int axis; float target; int speed_tenths; } command_t;
+typedef struct { command_kind_t kind; int axis; float target; uint16_t rate, accel; } command_t;
 static QueueHandle_t commands;
 static atomic_bool monitor, stop_requested;
 static atomic_uint rx_bytes;
@@ -160,10 +160,7 @@ static const char *run_move(command_t move, int *active)
     if (fabsf(target - measured) < 0.01f) return "已到目标角度";
 
     const float motor = zero_motor[axis] + cfg->direction * target * cfg->ratio;
-    const float joint_speed = fminf(cfg->speed, move.speed_tenths / 10.0f);
-    const uint16_t rate = floorf(fminf(cfg->motor_rpm, joint_speed * cfg->ratio / 6) * 10);
-    if (!rate) return "速度设置无效";
-    const uint16_t accel = floorf(fminf(cfg->accel, 5.0f) * cfg->ratio / 6);
+    const uint16_t rate = move.rate, accel = move.accel;
     const uint32_t position = lroundf(fabsf(motor) * ((ready[2] & 0x80) ? 100 : 10));
     const uint8_t command[] = {
         cfg->address, MOVE, motor < 0, accel >> 8, accel, accel >> 8, accel,
@@ -274,12 +271,18 @@ void arm_bus_monitor(bool enabled)
     atomic_store(&monitor, enabled);
 }
 
-bool arm_bus_move(int axis, float target, int speed_tenths)
+bool arm_bus_move(int axis, float target)
 {
     if (axis < 0 || axis >= AXES || !atomic_load(&monitor) || atomic_load(&stop_requested)) return false;
-    if (speed_tenths < ARM_SPEED_MIN_TENTHS || speed_tenths > ARM_SPEED_MAX_TENTHS) return false;
+    const arm_profile_t profile = arm_motion_profile(axis);
+    if (!profile.speed_tenths) return false;
+    const arm_axis_t *cfg = &axis_config[axis];
+    // The drive uses 0.1 RPM and whole RPM/s. Round down to respect both limits.
+    const float rate = floorf(profile.speed_tenths * cfg->ratio / 6);
+    const float accel = floorf(profile.accel * cfg->ratio / 6);
+    if (!(rate >= 1 && rate <= UINT16_MAX && accel >= 1 && accel <= UINT16_MAX)) return false;
     const command_t move = {
-        .kind = CMD_MOVE, .axis = axis, .target = target, .speed_tenths = speed_tenths
+        .kind = CMD_MOVE, .axis = axis, .target = target, .rate = rate, .accel = accel
     };
     return xQueueSend(commands, &move, 0) == pdPASS;
 }

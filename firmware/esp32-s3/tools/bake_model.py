@@ -33,6 +33,37 @@ def row(values):
     return "{" + ", ".join(f"{float(v):.9e}f" for v in values) + "}"
 
 
+def compact(points, faces):
+    vertices, indices = np.unique(faces.ravel(), return_inverse=True)
+    return points[vertices], indices.reshape(-1, 3).astype(np.int32)
+
+
+def simplify_j2(points, faces, elbow_y):
+    # The thin bracket is a separate shell. Global decimation can erase it
+    # entirely. Keep the shell crossing the midpoint between the two motors.
+    y = points[faces, 1]
+    middle = elbow_y / 2
+    keep = (y.min(axis=1) < middle) & (y.max(axis=1) > middle)
+    if not keep.any():
+        raise ValueError("No J2-J3 bracket crosses the midpoint")
+    connected = np.zeros(len(points), dtype=bool)
+    while True:
+        connected[faces[keep]] = True
+        expanded = connected[faces].any(axis=1)
+        if np.array_equal(keep, expanded):
+            break
+        keep = expanded
+    bracket, triangles = compact(points, faces[keep])
+    if bracket[:, 1].min() > 0 or bracket[:, 1].max() < elbow_y:
+        raise ValueError("J2 bracket does not reach both joints")
+    if keep.all():
+        return bracket, triangles
+    rest, other = compact(points, faces[~keep])
+    if len(other) > 900:
+        rest, other = simplify(rest, other, target_count=900)
+    return np.vstack((rest, bracket)), np.vstack((other, triangles + len(rest)))
+
+
 def bake(urdf, profile):
     root = ET.parse(urdf).getroot()
     links = ["base_link"] + [f"J{i}" for i in range(1, 7)]
@@ -53,7 +84,10 @@ def bake(urdf, profile):
         distinct = ((faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) &
                     (faces[:, 2] != faces[:, 0]))
         faces = faces[distinct]
-        if len(faces) > 900:
+        if name == "J2":
+            elbow, _ = origin(root.find("joint[@name='J3_joint']"))
+            points, faces = simplify_j2(points, faces, elbow[1])
+        elif len(faces) > 900:
             points, faces = simplify(points, faces, target_count=900)
         if not len(faces) or len(points) > 65535:
             raise ValueError(f"Invalid display mesh for {name}")
@@ -64,17 +98,19 @@ def bake(urdf, profile):
         meshes.append(f"    {{v{index}, f{index}, {len(points)}, {len(faces)}, {vertex_offset}}},")
         vertex_offset += len(points)
     data.append(f"enum {{ MODEL_VERTICES = {vertex_offset} }};" )
-    data += ["static const mesh_t meshes[] = {", *meshes, "};",
-             "static const joint_t joints[] = {"]
+    data += ["static const mesh_t meshes[] = {", *meshes, "};", ""]
+    mesh_header = "\n".join(data)
+    data = [*data[:2], "static const joint_t joints[] = {"]
     for index, name in enumerate(links[1:]):
         joint = root.find(f"joint[@name='{name}_joint']")
         if joint.find("parent").get("link") != links[index] or joint.find("child").get("link") != name:
             raise ValueError(f"Unexpected kinematic chain at {name}")
         axis = vector(joint.find("axis"), "xyz", "0 0 1")
-        if not np.allclose(axis, [0, 0, 1]):
+        if not np.allclose(np.abs(axis), [0, 0, 1]):
             raise ValueError(f"Unexpected rotation axis at {name}")
         xyz, rot = origin(joint)
-        data.append("    {" + row(xyz) + ", {" + ", ".join(row(r) for r in rot) + "}},")
+        data.append("    {" + row(xyz) + ", {" + ", ".join(row(r) for r in rot) +
+                    "}, " + f"{axis[2]:.1f}f" + "},")
     data += ["};", "const arm_axis_t axis_config[AXES] = {"]
     config = json.loads(profile.read_text(encoding="utf-8-sig"))
     assert len(config["buses"]) == 1 and config["buses"][0]["checksum"] == "fixed"
@@ -89,7 +125,7 @@ def bake(urdf, profile):
         values = [axis[k] for k in ("ratio", "direction", "zero_motor_deg")]
         values += [lower, upper, axis["max_speed_deg_s"], axis["max_accel_deg_s2"], axis["max_motor_rpm"]]
         data.append(f"    {{{axis['address']}, " + row(values)[1:-1] + "},")
-    return "\n".join([*data, "};", ""])
+    return mesh_header, "\n".join([*data, "};", ""])
 
 
 if __name__ == "__main__":
@@ -98,6 +134,8 @@ if __name__ == "__main__":
     cli.add_argument("profile", type=Path)
     cli.add_argument("output", type=Path)
     args = cli.parse_args()
-    args.output.write_text(bake(args.urdf, args.profile), encoding="utf-8")
+    meshes, joints = bake(args.urdf, args.profile)
+    args.output.write_text(meshes, encoding="utf-8")
+    args.output.with_name("model_joints.h").write_text(joints, encoding="utf-8")
 
 

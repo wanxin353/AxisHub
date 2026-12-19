@@ -16,17 +16,20 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "arm_bus.h"
+#include "arm_kinematics.h"
 #include "sys/param.h"
 enum { WIDTH = 320, HEIGHT = 480, STRIP = 24 };
-enum { BG = 0x08a4, CARD = 0x1948, WHITE = 0xffff,
-       MUTED = 0xa576, MINT = 0x5733, AMBER = 0xfe49, INK = 0x0924 };
+enum { INK = 0x0841, WHITE = 0xffde, RED = 0xe886, AMBER = 0xfe88,
+       BUTTON = 0x31a7, DARK = 0x31a7, MUTED = 0xbdd7, GRID = 0xded9 };
+
 static const char *TAG = "axishub";
 static uint16_t *pixels;
 static int strip_y;
 static esp_lcd_panel_io_handle_t lcd;
 static SemaphoreHandle_t lcd_done;
 static i2c_master_bus_handle_t bus;
-static i2c_master_dev_handle_t touch; static const uint8_t font[][7] = {
+static i2c_master_dev_handle_t touch;
+static const uint8_t font[][7] = {
     {14,17,17,31,17,17,17},{30,17,17,30,17,17,30},{14,17,16,16,16,17,14},
     {30,17,17,17,17,17,30},{31,16,16,30,16,16,31},{31,16,16,30,16,16,16},
     {14,17,16,23,17,17,15},{17,17,17,31,17,17,17},{14,4,4,4,4,4,14},
@@ -103,6 +106,7 @@ static void rect(int x, int y, int w, int h, uint16_t color)
 
 static void label(int x, int y, int scale, uint16_t color, const char *str)
 {
+    if (y >= strip_y + STRIP || y + 7 * scale <= strip_y) return;
     for (; *str; ++str, x += 6 * scale) {
         int glyph = -1;
         if (*str >= 'A' && *str <= 'Z') glyph = *str - 'A';
@@ -126,7 +130,7 @@ static void label(int x, int y, int scale, uint16_t color, const char *str)
 
 
 
- static void peripherals_init(void)
+static void peripherals_init(void)
 {
     gpio_reset_pin(18);
     gpio_set_direction(18, GPIO_MODE_OUTPUT);
@@ -157,11 +161,9 @@ static bool read_touch(int *x, int *y)
     return *x < WIDTH && *y < HEIGHT;
 }
 
- 
+
 typedef float vec3[3];
 typedef struct { const vec3 *vertices; const uint16_t (*faces)[3]; int count, faces_count, offset; } mesh_t;
-typedef struct { vec3 xyz; float rotation[3][3]; } joint_t;
-typedef struct { float rotation[3][3]; vec3 xyz; } pose_t;
 typedef struct { int16_t x, y, z; } point_t;
 #include "model_data.h"
 #include "zh_font.h"
@@ -170,50 +172,36 @@ enum { VIEW_TOP = 47, VIEW_END = 274 };
 static point_t projected[MODEL_VERTICES];
 static uint16_t *view_pixels;
 static int16_t *depth;
-static float angles[AXES], yaw = -0.65f, tilt = 0.38f, target;
+#define HOME_YAW (-0.65f)
+#define HOME_TILT 0.38f
+static float angles[AXES], yaw = HOME_YAW, tilt = HOME_TILT, target;
 static float cy, sy, ct, st;
 static int selected;
-static int speed_tenths = 20;
-enum { SPEED_LEFT = 17, SPEED_RIGHT = 155, SPEED_TOP = 238, SPEED_BOTTOM = 273, SPEED_STEPS = 9 };
-typedef enum { PAGE_HOME, PAGE_DIRECT, PAGE_AI } page_t;
+enum { PROFILE_TOP = 234 };
+typedef enum { PAGE_HOME, PAGE_DIRECT, PAGE_AI, PAGE_CONFIG, PAGE_KINEMATICS } page_t;
 static page_t page = PAGE_HOME;
 static bool live, target_dirty, choose_target_hint;
 enum { BACK_RIGHT = 88, BACK_BOTTOM = 42, MENU_LEFT = 16, MENU_RIGHT = 304,
-       DIRECT_TOP = 182, AI_TOP = 284, MODE_HEIGHT = 84 };
+       DIRECT_TOP = 199, AI_TOP = 280, CONFIG_TOP = 361, MODE_HEIGHT = 70 };
 static arm_snapshot_t snapshot;
-
-static void transform(const pose_t *pose, const vec3 p, vec3 out)
-{
-    for (int r = 0; r < 3; ++r) {
-        out[r] = pose->xyz[r];
-        for (int k = 0; k < 3; ++k) out[r] += pose->rotation[r][k] * p[k];
-    }
-}
-
-static pose_t rotate_joint(const pose_t *parent, const joint_t *joint, float radians)
-{
-    pose_t next = {0};
-    transform(parent, joint->xyz, next.xyz);
-    float ca = cosf(radians), sa = sinf(radians);
-    for (int r = 0; r < 3; ++r) {
-        float x = 0, y = 0;
-        for (int k = 0; k < 3; ++k) {
-            x += parent->rotation[r][k] * joint->rotation[k][0];
-            y += parent->rotation[r][k] * joint->rotation[k][1];
-            next.rotation[r][2] += parent->rotation[r][k] * joint->rotation[k][2];
-        }
-        next.rotation[r][0] = ca * x + sa * y;
-        next.rotation[r][1] = ca * y - sa * x;
-    }
-    return next;
-}
+static arm_config_t draft;
+static int config_axis;
+static bool config_loaded;
+static bool save_failed;
+static const char *config_notice;
+typedef enum { DRAG_NONE, DRAG_SPEED, DRAG_ACCEL } config_drag_t;
+static config_drag_t config_drag;
+enum {
+    TAB_TOP = 54, TAB_HEIGHT = 40, VEL_TOP = 106, ACC_TOP = 210,
+    SLIDER_LEFT = 84, SLIDER_RIGHT = 236, QUICK_TOP = 354, SAVE_TOP = 414, BUTTON_H = 46,
+};
 
 static point_t project(const vec3 p)
 {
     float x = cy * (p[0] - 0.02f) - sy * (p[1] - 0.13f);
     float y = sy * (p[0] - 0.02f) + cy * (p[1] - 0.13f);
     float z = p[2] - 0.17f;
-    return (point_t){160 + lroundf(x * 325), 175 + lroundf((st * y - ct * z) * 325),
+    return (point_t){179 + lroundf(x * 325), 141 + lroundf((st * y - ct * z) * 325),
                      lroundf((ct * y + st * z) * 8192)};
 }
 
@@ -228,13 +216,17 @@ static void prepare_view(void)
     sy = sinf(yaw);
     ct = cosf(tilt);
     st = sinf(tilt);
-    pose_t pose = {.rotation = {{1,0,0},{0,1,0},{0,0,1}}};
+    arm_transform_t frames[AXES + 1];
+    arm_fk_chain(angles, frames);
     for (int link = 0; link <= AXES; ++link) {
-        if (link) pose = rotate_joint(&pose, &joints[link - 1], angles[link - 1] * 0.01745329252f);
+        const arm_transform_t *pose = &frames[link];
         const mesh_t *mesh = &meshes[link];
         for (int v = 0; v < mesh->count; ++v) {
             vec3 p;
-            transform(&pose, mesh->vertices[v], p);
+            for (int r = 0; r < 3; ++r) {
+                p[r] = pose->xyz[r];
+                for (int k = 0; k < 3; ++k) p[r] += pose->rotation[r][k] * mesh->vertices[v][k];
+            }
             projected[mesh->offset + v] = project(p);
         }
     }
@@ -262,13 +254,32 @@ static void line(point_t a, point_t b, uint16_t color)
 static void render_view(void)
 {
     for (int i = 0; i < WIDTH * (VIEW_END - VIEW_TOP); ++i) {
-        view_pixels[i] = __builtin_bswap16(BG);
+        view_pixels[i] = __builtin_bswap16(WHITE);
         depth[i] = INT16_MIN;
     }
+    // Print texture goes behind the depth-tested mesh, never across the arm.
+    for (int y = VIEW_TOP; y < 234; ++y) {
+        int dy = y - VIEW_TOP;
+        int edge = WIDTH - 84 + dy * 3 / 4;
+        for (int x = edge; x < WIDTH; ++x) {
+            bool dot = (dy % 6 < 2) && ((x + dy / 3) % 6 < 2);
+            plot(x, y, dot ? INK : RED);
+        }
+        int left = (dy - 83) * 3 / 4;
+        for (int x = 0; x < left; ++x) {
+            bool dot = (dy % 5 < 2) && ((x + dy / 2) % 5 < 2);
+            if (dot) plot(x, y, DARK);
+        }
+    }
+    for (int i = 0; i < 4; ++i) {
+        line((point_t){220+i,47,0}, (point_t){319,110+i,0}, INK);
+        line((point_t){0,175+i,0}, (point_t){92+i,233,0}, RED);
+    }
+
     for (int grid = -4; grid <= 4; ++grid) {
         float p = grid * .065f;
-        line(project((vec3){p,-.26f,-.12f}), project((vec3){p,.26f,-.12f}), CARD);
-        line(project((vec3){-.26f,p,-.12f}), project((vec3){.26f,p,-.12f}), CARD);
+        line(project((vec3){p,-.26f,-.12f}), project((vec3){p,.26f,-.12f}), GRID);
+        line(project((vec3){-.26f,p,-.12f}), project((vec3){.26f,p,-.12f}), GRID);
     }
 
     for (int link = 0; link <= AXES; ++link) {
@@ -293,10 +304,12 @@ static void render_view(void)
             float normal_y = ny * (325.0f / 8192);
             float shade = 0.50f + 0.45f * fabsf((0.3f * normal_x + 0.5f * normal_y + 0.8f * area) /
                 sqrtf(normal_x * normal_x + normal_y * normal_y + (float)area * area));
-            int r = link == selected + 1 ? 14 : 9 + link;
-            int g = link == selected + 1 ? 59 : 38 + link;
-            int blue = link == selected + 1 ? 22 : 31;
-            uint16_t color = ((int)(r * shade) << 11) | ((int)(g * shade) << 5) | (int)(blue * shade);
+            // Three ink values per material keep the mesh readable at 320 px.
+            int tone = shade > .84f ? 2 : shade > .68f ? 1 : 0;
+            static const uint16_t metal[] = {INK, 0x528a, 0xad74};
+            static const uint16_t focus[] = {0x7804, RED, 0xfb2b};
+            uint16_t color = link == selected + 1 ? focus[tone] : metal[tone];
+
             uint16_t wire = __builtin_bswap16(color);
             int dx_z = lroundf(-nx * 256 / area);
             int dy_z = lroundf(-ny * 256 / area);
@@ -326,6 +339,7 @@ static void render_view(void)
 }
 static void chinese(int x, int y, uint16_t color, const char *text)
 {
+    if (y >= strip_y + STRIP || y + 16 <= strip_y) return;
     const unsigned char *p = (const unsigned char *)text;
     while (*p) {
         if (*p < 0x80) {
@@ -354,142 +368,366 @@ static void chinese(int x, int y, uint16_t color, const char *text)
     }
 }
 
-static void key(int x, int y, int w, int h, const char *text, uint16_t fill, uint16_t ink)
+#include "panel_ink.h"
+
+static bool sound_on;
+static void speaker(void)
 {
-    int width = 0;
-    for (const unsigned char *p = (const unsigned char *)text; *p; ++p) {
-        if (*p < 0x80) width += 12;
-        else if ((*p & 0xf0) == 0xe0) width += 17;
+    if (strip_y >= 47) return;
+    paper(263, 0, 73, 43, 14, INK);
+    rect(281, 17, 6, 10, WHITE);
+    for (int i = 0; i < 7; ++i) rect(286 + i, 17 - i, 1, 10 + 2*i, WHITE);
+    if (sound_on) {
+        rect(296, 18, 3, 8, WHITE);
+        rect(302, 14, 3, 16, WHITE);
+        rect(308, 11, 3, 22, WHITE);
+    } else {
+        for (int i = 0; i < 10; ++i) {
+            rect(298 + i, 17 + i, 3, 2, RED);
+            rect(298 + i, 26 - i, 3, 2, RED);
+        }
     }
-    rect(x, y, w, h, fill);
-    chinese(x + (w - width) / 2, y + (h - 16) / 2, ink, text);
 }
 
-static void draw_back(void)
+static void menu_item(int top, int id, const char *title, const char *description)
 {
-    key(12, 7, BACK_RIGHT - 12, 32, "返回", CARD, WHITE);
+    if (strip_y >= top + MODE_HEIGHT + 5 || strip_y + STRIP <= top - 3) return;
+    bool primary = id == 1;
+    uint16_t ink = primary ? INK : WHITE, fill = primary ? WHITE : INK;
+    int left = MENU_LEFT, width = MENU_RIGHT - MENU_LEFT;
+    paper(left - 6, top + 5, width + 3, MODE_HEIGHT - 1, 20, ink);
+    paper(left, top, width, MODE_HEIGHT, 15, fill);
+    paper(left - 3, top + 4, 62, MODE_HEIGHT - 10, 12, ink);
+    char code[] = {'0', '0' + id, 0};
+    label(26, top + 21, 3, primary ? WHITE : INK, code);
+    chinese(82, top + 12, ink, title);
+    label(190, top + 17, 1, primary ? DARK : MUTED,
+          primary ? "MANUAL" : id == 2 ? "VOICE" : "PROFILE");
+    chinese(81, top + 40, primary ? DARK : MUTED, description);
+    for (int i = -10; i <= 10; ++i)
+        rect(278 - abs(i), top + 20 + i, 6, 2, primary ? RED : WHITE);
 }
 
 static void draw_home(void)
 {
-    rect(24, 70, 45, 4, MINT);
-    chinese(24, 88, WHITE, "衡枢机械臂");
-    chinese(24, 120, MUTED, "选择控制方式");
+    rect(0, 0, WIDTH, HEIGHT, RED);
+    poster(0, 206, ui_cover);
+    chinese(18, 152, WHITE, "衡枢六轴机械臂");
+    speaker();
+    menu_item(DIRECT_TOP, 1, "直接控制", "触屏操控与三维监视");
+    menu_item(AI_TOP, 2, "AI 控制", "USB 语音与上位机");
+    menu_item(CONFIG_TOP, 3, "机械臂配置", "各轴移动速度与加速度");
+    rect(0, 447, WIDTH, 33, INK);
+    if (!config_loaded) chinese(20, 455, AMBER, "配置读取失败  已禁止移动");
+    else {
+        slashes(15, 456, 3, 14, RED);
+        label(58, 459, 1, WHITE, "AXISHUB  /  ESP32-S3");
+        label(228, 459, 1, WHITE, "06 AXES");
+        slashes(280, 456, 3, 14, WHITE);
+    }
+}
 
-    rect(MENU_LEFT, DIRECT_TOP, MENU_RIGHT - MENU_LEFT, MODE_HEIGHT, MINT);
-    chinese(32, DIRECT_TOP + 18, INK, "直接控制");
-    chinese(32, DIRECT_TOP + 49, INK, "触屏操控与三维监视");
+static void draw_axis_tabs(int top, int height, int active, unsigned changed)
+{
+    if (top >= strip_y + STRIP || top + height <= strip_y) return;
+    for (int axis = 0; axis < AXES; ++axis) {
+        char name[] = {'J', '1' + axis, 0};
+        int x = 12 + axis * 50;
+        key(x, top, 46, height, name, axis == active ? WHITE : BUTTON, axis == active ? INK : WHITE);
+        if (axis == active) paper(x + 4, top, 18, 5, 6, RED);
+        if (changed & (1u << axis)) rect(x, top + height - 4, 43, 4, AMBER);
+    }
+}
 
-    rect(MENU_LEFT, AI_TOP, MENU_RIGHT - MENU_LEFT, MODE_HEIGHT, CARD);
-    chinese(32, AI_TOP + 18, WHITE, "AI 控制");
-    chinese(32, AI_TOP + 49, MUTED, "USB 语音与上位机");
+
+
+static unsigned changed_axes(void)
+{
+    arm_config_t saved = arm_config_get();
+    unsigned changed = 0;
+    for (int i = 0; i < AXES; ++i) {
+        if (memcmp(&draft.axis[i], &saved.axis[i], sizeof(arm_profile_t))) changed |= 1u << i;
+    }
+    return changed;
+}
+
+static void draw_parameter(int top, bool speed, uint8_t value)
+{
+    if (strip_y + STRIP <= top || strip_y >= top + 97) return;
+    rect(12, top, 296, 94, WHITE);
+    paper(12, top, 140, 33, 11, RED);
+    chinese(24, top + 8, WHITE, speed ? "移动速度" : "加速度");
+    if (!speed) slashes(96, top + 9, 3, 13, WHITE);
+    char number[12];
+    if (speed) snprintf(number, sizeof(number), "%d.%d", value / 10, value % 10);
+    else snprintf(number, sizeof(number), "%d", value);
+    label(230 - 18 * (int)strlen(number), top + 7, 3, value ? INK : RED, number);
+    chinese(240, top + 11, INK, "度/秒");
+    if (!speed) label(288, top + 6, 1, INK, "2");
+    paper(20, top + 40, 46, 44, 6, INK);
+    paper(254, top + 40, 46, 44, 6, INK);
+    label(35, top + 51, 3, WHITE, "-");
+    label(270, top + 51, 3, WHITE, "+");
+    int maximum = speed ? ARM_SPEED_MAX_TENTHS : ARM_ACCEL_MAX;
+    int span = SLIDER_RIGHT - SLIDER_LEFT;
+    int knob = SLIDER_LEFT + (value * span + maximum / 2) / maximum;
+    rect(SLIDER_LEFT, top + 55, span + 1, 6, GRID);
+    rect(SLIDER_LEFT, top + 55, knob - SLIDER_LEFT + 1, 6, RED);
+    for (int i = 1; i < 4; ++i) rect(SLIDER_LEFT + span * i / 4, top + 66, 2, 4, DARK);
+    paper(knob - 8, top + 46, 17, 23, 6, INK);
+    label(SLIDER_LEFT - 2, top + 74, 1, DARK, "0");
+    label(SLIDER_RIGHT - 8, top + 74, 1, DARK, "20");
+}
+
+static void draw_config(void)
+{
+    unsigned changed = changed_axes();
+    header(changed ? "取消" : "返回", "机械臂配置",
+           save_failed ? "保存失败" : changed ? "未保存" : !config_loaded ? "读取失败" : "已保存",
+           save_failed || changed || !config_loaded ? AMBER : WHITE);
+    draw_axis_tabs(TAB_TOP, TAB_HEIGHT, config_axis, changed);
+    arm_profile_t profile = draft.axis[config_axis];
+    draw_parameter(VEL_TOP, true, profile.speed_tenths);
+    draw_parameter(ACC_TOP, false, profile.accel);
+    int limit = arm_motor_limit_tenths(config_axis);
+    if (!profile.speed_tenths || !profile.accel) {
+        chinese(16, 319, AMBER, "参数为 0  本轴禁止移动");
+    } else if (profile.speed_tenths > limit) {
+        char hint[64];
+        snprintf(hint, sizeof(hint), "电机限速  最高 %d.%d 度/秒", limit/10, limit%10);
+        chinese(16, 319, AMBER, hint);
+    } else if (config_notice) {
+        chinese(16, 319, WHITE, config_notice);
+    } else {
+        chinese(16, 319, MUTED, "范围 0-20  设为 0 禁止移动");
+    }
+    key(12, QUICK_TOP, 144, BUTTON_H, "复制到全部轴", WHITE, INK);
+    key(164, QUICK_TOP, 144, BUTTON_H, "本轴恢复默认", WHITE, INK);
+    key(12, SAVE_TOP, 144, BUTTON_H, "撤销全部修改", BUTTON, changed ? WHITE : MUTED);
+    bool can_save = changed || !config_loaded;
+    key(164, SAVE_TOP, 144, BUTTON_H, "保存配置", can_save ? RED : BUTTON, can_save ? WHITE : MUTED);
+    slashes(-3, 471, 37, 11, RED);
+}
+
+
+
+static int slider_step(int x, int left, int right, int steps)
+{
+    int span = right - left;
+    int offset = MAX(0, MIN(span, x - left));
+    return (offset * steps + span / 2) / span;
+}
+
+static bool adjust_parameter(int x, int direction)
+{
+    arm_profile_t *p = &draft.axis[config_axis];
+    bool speed = config_drag == DRAG_SPEED;
+    uint8_t *value = speed ? &p->speed_tenths : &p->accel;
+    int max_value = speed ? ARM_SPEED_MAX_TENTHS : ARM_ACCEL_MAX;
+    int step = speed ? ARM_SPEED_STEP_TENTHS : 1;
+    int next = direction ? *value + direction * step :
+               slider_step(x, SLIDER_LEFT, SLIDER_RIGHT, max_value / step) * step;
+    if (next == *value || next < 0 || next > max_value) return false;
+    *value = next;
+    config_notice = NULL;
+    return true;
+}
+
+static void tap_config(int x, int y)
+{
+    if (x < 12 || x >= 308) return;
+    config_notice = NULL;
+    save_failed = false;
+    if (y >= TAB_TOP && y < TAB_TOP + TAB_HEIGHT) {
+        if ((x - 12) % 50 < 46) config_axis = (x - 12) / 50;
+    } else if ((y >= VEL_TOP + 36 && y < VEL_TOP + 90) ||
+               (y >= ACC_TOP + 36 && y < ACC_TOP + 90)) {
+        config_drag = y < ACC_TOP ? DRAG_SPEED : DRAG_ACCEL;
+        if (x < 72 || x >= 248) {
+            adjust_parameter(x, x < 72 ? -1 : 1);
+            config_drag = DRAG_NONE;
+        }
+    } else if (y >= QUICK_TOP && y < QUICK_TOP + BUTTON_H) {
+        if (x < 156) {
+            for (int i = 0; i < AXES; ++i) draft.axis[i] = draft.axis[config_axis];
+            config_notice = "已复制到全部轴";
+        } else if (x >= 164) {
+            draft.axis[config_axis] = arm_config_defaults().axis[config_axis];
+            config_notice = "本轴已恢复默认值";
+        }
+    } else if (y >= SAVE_TOP && y < SAVE_TOP + BUTTON_H) {
+        if (x < 156) {
+            draft = arm_config_get();
+        } else if (x >= 164 && (changed_axes() || !config_loaded)) {
+            if (!arm_config_save(&draft)) {
+                save_failed = true;
+                return;
+            }
+            config_loaded = true;
+        }
+    }
 }
 
 static ai_view_t ai_state;
 
 static void draw_ai(void)
 {
-    draw_back();
-    chinese(104, 14, WHITE, "AI 控制");
-    rect(12, 70, 296, 115, CARD);
-    if (!ai_state.authorized) {
-        chinese(24, 92, AMBER, "等待上位机");
-        chinese(24, 134, WHITE, "请用 USB 连接电脑");
+    bool connected = ai_state.authorized;
+    bool recording = ai_state.state == AI_RECORDING;
+    header("返回", "AI 控制", connected ? "上位机已连接" : "等待上位机",
+           connected ? WHITE : AMBER);
+    poster(VIEW_TOP, 116, ui_voice);
+    if (!connected) {
+        rect(0, 163, WIDTH, 123, RED);
+        paper(-16, 177, 250, 62, 26, WHITE);
+        label(24, 191, 5, INK, "USB");
+        label(134, 205, 2, INK, "LINK");
+        slashes(238, 180, 5, 48, INK);
+        chinese(22, 253, WHITE, "请用 USB 连接电脑");
+        // Two separated connectors indicate a missing USB session.
+        rect(0, 365, 70, 13, WHITE);
+        paper(52, 346, 68, 51, 9, WHITE);
+        rect(108, 354, 37, 35, WHITE);
+        rect(124, 360, 9, 7, INK);
+        rect(124, 377, 9, 7, INK);
+        rect(186, 344, 64, 55, WHITE);
+        rect(186, 351, 45, 41, INK);
+        rect(243, 365, 77, 13, WHITE);
+        slashes(150, 348, 2, 44, RED);
+        label(102, 430, 1, MUTED, "WAITING FOR HOST");
+        slashes(-3, 471, 37, 11, RED);
         return;
     }
-    chinese(24, 91, MINT, "上位机已连接");
-    const char *status = "点一下开始录音";
-    if (ai_state.state == AI_RECORDING) status = "录音中 最长 5 秒";
-    if (ai_state.state == AI_READY) status = "等待电脑读取录音";
-    if (ai_state.state == AI_ERROR) status = "麦克风读取失败";
-    chinese(24, 132, WHITE, status);
+
     if (ai_state.action) {
         char desc[64];
         static const char *const actions[] = {"", "移动", "轴使能", "轴失能", "设当前为零点", "停止"};
+        rect(12, 177, 296, 134, WHITE);
+        rect(12, 177, 296, 34, AMBER);
+        chinese(24, 186, INK, "请确认机械臂指令");
+        snprintf(desc, sizeof(desc), "%02d S", ai_state.seconds_left);
+        label(248, 187, 2, INK, desc);
         if (ai_state.action == AI_MOVE) {
-            snprintf(desc, sizeof(desc), "J%d 到 %+d度", ai_state.axis, ai_state.angle);
-            chinese(20, 244, WHITE, desc);
-            snprintf(desc, sizeof(desc), "速度 %d.%d度/秒", ai_state.speed/10, ai_state.speed%10);
-            chinese(20, 276, WHITE, desc);
-        } else if (ai_state.action == AI_ENABLE || ai_state.action == AI_DISABLE) {
-            snprintf(desc, sizeof(desc), "J%d %s", ai_state.axis, actions[ai_state.action]);
-            chinese(20, 244, WHITE, desc);
-        } else chinese(20, 244, WHITE, actions[ai_state.action]);
-        chinese(20, 202, AMBER, "请确认机械臂指令");
-        key(12, 327, 144, 54, "取消", CARD, WHITE);
-        key(164, 327, 144, 54, "确认执行", MINT, INK);
+            snprintf(desc, sizeof(desc), "J%d", ai_state.axis);
+            paper(23, 216, 58, 31, 8, INK);
+            label(36, 221, 3, WHITE, desc);
+            chinese(90, 224, INK, "到");
+            snprintf(desc, sizeof(desc), "%+d", ai_state.angle);
+            label(123, 218, 4, RED, desc);
+            chinese(126 + 24 * (int)strlen(desc), 224, INK, "度");
+            arm_profile_t profile = arm_motion_profile(ai_state.axis - 1);
+            int speed = profile.speed_tenths;
+            snprintf(desc, sizeof(desc), "配置速度 %d.%d度/秒", speed/10, speed%10);
+            chinese(24, 253, INK, desc);
+            snprintf(desc, sizeof(desc), "加速度 %d度/秒", profile.accel);
+            chinese(24, 281, INK, desc);
+            label(24 + text_width(desc), 277, 1, INK, "2");
+        } else {
+            if (ai_state.action == AI_ENABLE || ai_state.action == AI_DISABLE)
+                snprintf(desc, sizeof(desc), "J%d %s", ai_state.axis, actions[ai_state.action]);
+            else snprintf(desc, sizeof(desc), "%s", actions[ai_state.action]);
+            chinese(24, 252, INK, desc);
+        }
+        key(12, 327, 144, 54, "取消", BUTTON, WHITE);
+        key(164, 327, 144, 54, "确认执行", WHITE, INK);
     } else {
-        key(12, 214, 296, 62, ai_state.state == AI_RECORDING ? "结束录音" : "开始录音",
-            ai_state.state == AI_READY ? CARD : MINT, ai_state.state == AI_READY ? MUTED : INK);
+        const char *status = "点一下开始录音";
+        if (recording) status = "录音中 最长 5 秒";
+        if (ai_state.state == AI_READY) status = "等待电脑读取录音";
+        if (ai_state.state == AI_ERROR) status = "麦克风读取失败";
+        chinese(16, 181, ai_state.state == AI_ERROR ? AMBER : WHITE, status);
+        bool ready = ai_state.state == AI_READY;
+        key(12, 214, 296, 62, recording ? "结束录音" : "开始录音",
+            ready ? BUTTON : recording ? RED : WHITE, ready ? MUTED : recording ? WHITE : INK);
+        if (recording) rect(72, 237, 15, 15, WHITE);
+        else if (strip_y <= 251 && strip_y + STRIP > 237) {
+            for (int d = -7; d <= 7; ++d) {
+                int r = (int)sqrtf(55 - d * d);
+                rect(79 - r, 244 + d, r * 2 + 1, 1, ready ? MUTED : RED);
+            }
+        }
+        char duration[24];
+        int ticks = ai_state.samples / (AI_RATE / 10);
+        snprintf(duration, sizeof(duration), "%d.%d / 5.0 S", ticks / 10, ticks % 10);
+        label(16, 299, 2, WHITE, duration);
+        label(236, 302, 1, MUTED, recording ? "RECORDING" : "VOICE IN");
+        for (int i = 0; i < 50; ++i)
+            rect(12 + i * 6, 322, 4, 15, i < ticks ? RED : BUTTON);
+        static const char *const results[] = {"", "指令已提交", "指令已取消", "无关节反馈", "确认已超时", "控制器忙"};
+        if (ai_state.state == AI_IDLE && ai_state.result)
+            chinese(16, 365, ai_state.result == AI_SUBMITTED ? WHITE : AMBER, results[ai_state.result]);
     }
-    static const char *const results[] = {"", "指令已提交", "指令已取消", "无关节反馈", "确认已超时", "控制器忙"};
-    if (!ai_state.action && ai_state.result)
-        chinese(20, 327, MUTED, results[ai_state.result]);
-    key(12, 420, 296, 41, "停止", 0xa1e6, WHITE);
+    stop_key(12, 420, 296, 41, true);
 }
 
-static void draw_scene(void)
+static void draw_direct(void)
 {
-    rect(0, 0, WIDTH, HEIGHT, BG);
-    if (page == PAGE_HOME) {
-        draw_home();
-        return;
-    }
-    if (page == PAGE_AI) {
-        draw_ai();
-        return;
-    }
     int top = MAX(strip_y, VIEW_TOP);
     int end = MIN(strip_y + STRIP, VIEW_END);
     if (end > top) {
         memcpy(pixels + (top - strip_y) * WIDTH, view_pixels + (top - VIEW_TOP) * WIDTH,
                (end - top) * WIDTH * sizeof(*pixels));
     }
-    draw_back();
-    chinese(104, 14, WHITE, "直接控制");
-    if (live) {
-        char info[24];
-        snprintf(info, sizeof(info), "在线 %u/6", (unsigned)__builtin_popcount(snapshot.fresh));
-        chinese(222, 14, snapshot.fresh == 63 ? MINT : AMBER, info);
-    } else {
-        chinese(224, 14, MUTED, "离线预览");
+    if (strip_y < VIEW_TOP) {
+        char info[24] = "离线预览";
+        if (live) snprintf(info, sizeof(info), "在线 %u/6", (unsigned)__builtin_popcount(snapshot.fresh));
+        header("返回", "直接控制", info, live && snapshot.fresh != 63 ? AMBER : WHITE);
     }
-    rect(12, SPEED_TOP, 153, SPEED_BOTTOM - SPEED_TOP, BG);
-    char speed_text[32];
-    snprintf(speed_text, sizeof(speed_text), "速度 %d.%d度/秒", speed_tenths / 10, speed_tenths % 10);
-    chinese(12, SPEED_TOP, WHITE, speed_text);
-    const int range = SPEED_RIGHT - SPEED_LEFT;
-    const int knob = SPEED_LEFT + (speed_tenths - ARM_SPEED_MIN_TENTHS) * range /
-        (ARM_SPEED_MAX_TENTHS - ARM_SPEED_MIN_TENTHS);
-    rect(SPEED_LEFT, 261, range + 1, 4, CARD);
-    rect(SPEED_LEFT, 261, knob - SPEED_LEFT + 1, 4, MINT);
-    rect(knob - 4, 257, 9, 12, WHITE);
-    if (live) key(174, 239, 134, 32, "设当前为零点", snapshot.fresh == 63 ? MINT : CARD,
-                  snapshot.fresh == 63 ? INK : WHITE);
-    for (int axis = 0; axis < AXES; ++axis) {
-        char name[] = {'J', '1' + axis, 0};
-        int x = 12 + axis * 50;
-        key(x, 278, 46, 32, name, axis == selected ? MINT : CARD,
-            axis == selected ? INK : WHITE);
+    if (strip_y < 88) {
+        paper(-10, 53, 85, 31, 12, INK);
+        char axis[] = {'J', '1' + selected, 0};
+        label(14, 58, 3, WHITE, axis);
+        slashes(57, 53, 2, 31, RED);
+        rect(286, 58, 23, 3, INK);
+        rect(306, 58, 3, 22, INK);
     }
-    char text[36];
-    if (!live) snprintf(text, sizeof(text), "角度 %+05.1f", target);
-    else if (snapshot.fresh & (1u << selected)) {
-        snprintf(text, sizeof(text), "实际 %+05.1f  目标 %+05.1f", angles[selected], target);
-    } else {
-        snprintf(text, sizeof(text), "实际 --  目标 %+05.1f", target);
+    key(212, 194, 96, 36, "运动学", INK, WHITE);
+    if (strip_y + STRIP <= PROFILE_TOP) return;
+    arm_profile_t profile = arm_motion_profile(selected);
+    int speed = profile.speed_tenths;
+    bool movable = speed != 0;
+    if (strip_y < VIEW_END) {
+        rect(0, PROFILE_TOP, WIDTH, VIEW_END - PROFILE_TOP, INK);
+        if (movable) {
+            char text[36];
+            snprintf(text, sizeof(text), "速度 %d.%d度/秒", speed / 10, speed % 10);
+            chinese(12, 236, WHITE, text);
+            snprintf(text, sizeof(text), "加速度 %d度/秒", profile.accel);
+            chinese(12, 255, MUTED, text);
+            label(12 + text_width(text), 253, 1, MUTED, "2");
+        } else chinese(12, 246, AMBER, "配置已禁止移动");
+        if (live) key(174, 239, 134, 32, "设当前为零点", BUTTON, snapshot.fresh == 63 ? WHITE : AMBER);
+        else key(174, 239, 134, 32, "复位视角", BUTTON, WHITE);
     }
-    chinese(12, 316, WHITE, text);
+    draw_axis_tabs(278, 32, selected, 0);
+    bool fresh = snapshot.fresh & (1u << selected);
+    if (strip_y <= 332 && strip_y + STRIP > 316) {
+        char text[36];
+        if (!live) {
+            snprintf(text, sizeof(text), "角度 %+05.1f", target);
+            chinese(12, 317, WHITE, text);
+            label(226, 322, 1, MUTED, "PREVIEW");
+            slashes(280, 318, 2, 14, RED);
+        } else {
+            if (fresh) snprintf(text, sizeof(text), "实际 %+05.1f", angles[selected]);
+            else snprintf(text, sizeof(text), "实际 --");
+            chinese(12, 317, fresh ? WHITE : AMBER, text);
+            snprintf(text, sizeof(text), "目标 %+05.1f", target);
+            chinese(164, 317, target_dirty ? AMBER : WHITE, text);
+        }
+    }
     for (int i = 0; i < 4; ++i) {
         static const char *const names[] = {"-5", "-1", "+1", "+5"};
-        key(12 + i * 75, 341, 71, 33, names[i], CARD, WHITE);
+        bool available = !live || fresh;
+        key(12 + i * 75, 341, 71, 33, names[i], available ? WHITE : BUTTON, available ? INK : MUTED);
     }
-    key(12, 382, 144, 34, "轴使能", live ? MINT : CARD, live ? INK : MUTED);
-    key(164, 382, 144, 34, "轴失能", CARD, live ? AMBER : MUTED);
-
-    key(12, 424, 94, 33, live ? "离线" : "连接", CARD, WHITE);
-    key(112, 424, 94, 33, "移动", live ? MINT : CARD, live ? INK : MUTED);
-    key(212, 424, 96, 33, "停止", 0xa1e6, WHITE);
+    key(12, 382, 144, 34, "轴使能", BUTTON, live ? WHITE : MUTED);
+    key(164, 382, 144, 34, "轴失能", BUTTON, live ? AMBER : MUTED);
+    key(12, 424, 94, 33, live ? "离线" : "连接", WHITE, INK);
+    bool can_move = live && movable && fresh;
+    key(112, 424, 94, 33, "移动", can_move ? AMBER : BUTTON, can_move ? INK : MUTED);
+    stop_key(212, 424, 96, 33, live);
+    if (strip_y + STRIP <= 462) return;
     const char *msg = live ? snapshot.message : "离线预览";
     char diag[56];
     if (live && strcmp(msg, "读取串口") == 0) {
@@ -500,18 +738,176 @@ static void draw_scene(void)
         } else msg = "未收到串口数据";
     }
     if (live && choose_target_hint) msg = "请先调整目标角度";
-    chinese(12, 462, MUTED, msg);
+    chinese(12, 462, live ? AMBER : MUTED, msg);
 }
 
-static void paint(bool full, bool new_view)
+// Both columns refer to the J6 frame in base_link. Only the left column
+// follows live feedback. The goal is a copy, never a motor command.
+static struct {
+    arm_pose_t current, goal;
+    arm_ik_t solver;
+    int row;
+    bool ready, full_pose;
+} kin;
+
+static void update_fk(void)
 {
-    if (new_view && page == PAGE_DIRECT) {
-        prepare_view();
-        render_view();
+    bool ready = !live || snapshot.fresh == (1u << AXES) - 1;
+    if (ready) {
+        arm_fk(live ? snapshot.angles : angles, &kin.current);
+        if (!kin.ready) kin.goal = kin.current;
+    } else {
+        kin.solver.result.status = IK_IDLE;
     }
+    kin.ready = ready;
+}
+
+static const char *const kin_steps[] = {"-10", "-1", "-.5", "+.5", "+1", "+10"};
+enum { KIN_TOP = 74, KIN_ROW = 33, KIN_STEP = 276, KIN_MODE = 319, KIN_APPLY = 422 };
+
+static float display_value(float value)
+{
+    return fabsf(value) < 0.005f ? 0 : value;
+}
+
+static void draw_kinematics(void)
+{
+    const arm_ik_result_t *result = &kin.solver.result;
+    const bool solved = result->status == IK_SOLVED;
+    const bool running = result->status == IK_RUNNING;
+    char text[72];
+    header("返回", "运动学", !live ? "离线预览" : kin.ready ? "在线 6/6" : "反馈不足",
+           kin.ready ? WHITE : AMBER);
+    if (strip_y < KIN_TOP) {
+        label(12, 57, 1, MUTED, "MM / DEG");
+        chinese(82, 51, WHITE, "正解");
+        chinese(193, 51, WHITE, "逆解目标");
+        slashes(282, 52, 3, 14, RED);
+    }
+    static const char *const names[] = {"X", "Y", "Z", "RX", "RY", "RZ"};
+    for (int i = 0; i < 6; ++i) {
+        int y = KIN_TOP + i * KIN_ROW;
+        if (strip_y >= y + KIN_ROW || strip_y + STRIP <= y) continue;
+        bool active = i == kin.row && kin.ready;
+        bool enabled = kin.ready && (i < 3 || kin.full_pose);
+        label(12, y + 8, 2, active ? AMBER : MUTED, names[i]);
+        if (kin.ready) {
+            float value = i < 3 ? kin.current.xyz_mm[i] : kin.current.rpy_deg[i - 3];
+            snprintf(text, sizeof(text), "%+7.2f", display_value(value));
+            label(56, y + 8, 2, WHITE, text);
+        } else label(88, y + 8, 2, MUTED, "--");
+        if (enabled) {
+            float value = i < 3 ? kin.goal.xyz_mm[i] : kin.goal.rpy_deg[i - 3];
+            snprintf(text, sizeof(text), "%+.2f", display_value(value));
+        } else strcpy(text, "--");
+        key(158, y, 150, 30, text, active ? RED : BUTTON, enabled ? WHITE : MUTED);
+        if (active) paper(147, y + 3, 8, 24, 4, AMBER);
+    }
+    for (int i = 0; i < 6; ++i)
+        key(12 + 50*i, KIN_STEP, 46, 36, kin_steps[i], kin.ready ? WHITE : BUTTON, kin.ready ? INK : MUTED);
+    key(12, KIN_MODE, 71, 36, "位置", kin.full_pose ? BUTTON : WHITE, kin.full_pose ? MUTED : INK);
+    key(87, KIN_MODE, 71, 36, "位姿", kin.full_pose ? WHITE : BUTTON, kin.full_pose ? INK : MUTED);
+    key(162, KIN_MODE, 71, 36, "重置", BUTTON, kin.ready ? WHITE : MUTED);
+    key(237, KIN_MODE, 71, 36, running ? "取消" : "逆解", kin.ready ? RED : BUTTON, kin.ready ? WHITE : MUTED);
+    if (strip_y + STRIP <= 361) return;
+    rect(12, 361, 296, 2, BUTTON);
+    if (solved) {
+        for (int i = 0; i < AXES; ++i) {
+            int x = 12 + 100 * (i % 3), y = 371 + 23 * (i / 3);
+            char name[] = {'J', '1' + i, 0};
+            label(x, y + 4, 1, MUTED, name);
+            snprintf(text, sizeof(text), "%+6.2f", display_value(result->degrees[i]));
+            label(x + 19, y, 2, WHITE, text);
+        }
+    } else {
+        const char *hint = !kin.ready ? "请等待六轴位置反馈" :
+            running ? "梯度下降求解中" :
+            result->status == IK_INVALID ? "目标或关节角无效" :
+            result->status == IK_NOT_CONVERGED ? "未收敛  请调整目标" :
+            "点选目标行后用加减键调整";
+        chinese(12, 370, running || result->status == IK_IDLE ? WHITE : AMBER, hint);
+        if (result->status == IK_NOT_CONVERGED)
+            chinese(12, 394, MUTED, "请核对目标与关节限位");
+        else
+            chinese(12, 394, MUTED, kin.full_pose ? "位姿  XYZ 和旋转角" : "位置  只求 XYZ");
+    }
+    if (solved || result->status == IK_NOT_CONVERGED) {
+        if (kin.full_pose)
+            snprintf(text, sizeof(text), solved ? "%.2fMM %.2f度" : "%.1fMM %.1f度",
+                     result->error_mm, result->error_deg);
+        else snprintf(text, sizeof(text), "误差 %.2fMM", result->error_mm);
+        chinese(12, 423, solved ? WHITE : AMBER, text);
+        snprintf(text, sizeof(text), "%s %d次", solved ? "已收敛" : "未收敛", result->iterations);
+        chinese(12, 443, AMBER, text);
+    } else {
+        chinese(12, 431, WHITE, "末端  J6 原点");
+    }
+    if (live) stop_key(212, KIN_APPLY, 96, 36, true);
+    else key(212, KIN_APPLY, 96, 36, "预览解", solved ? AMBER : BUTTON, solved ? INK : MUTED);
+    chinese(12, 462, live ? AMBER : MUTED, live ? snapshot.message : "仅预览  不发送运动指令");
+}
+
+static void tap_kinematics(int x, int y)
+{
+    if (x < 12 || x >= 308) return;
+    if (live && x >= 212 && y >= KIN_APPLY && y < KIN_APPLY + 36) {
+        arm_bus_stop();
+        choose_target_hint = false;
+        target_dirty = false;
+        kin.solver.result.status = IK_IDLE;
+        return;
+    }
+    if (!kin.ready) return;
+    if (y >= KIN_TOP && y < KIN_TOP + 6 * KIN_ROW) {
+        int row = (y - KIN_TOP) / KIN_ROW;
+        if (row < 3 || kin.full_pose) kin.row = row;
+        return;
+    }
+    if (y >= KIN_STEP && y < KIN_STEP + 36 && (x - 12) % 50 < 46) {
+        static const float delta[] = {-10, -1, -0.5f, 0.5f, 1, 10};
+        float step = delta[(x - 12) / 50];
+        if (kin.row < 3) {
+            float *p = &kin.goal.xyz_mm[kin.row];
+            *p = fmaxf(-999, fminf(999, *p + step));
+        } else {
+            float *a = &kin.goal.rpy_deg[kin.row - 3];
+            *a = remainderf(*a + step, 360);
+        }
+    } else if (y >= KIN_MODE && y < KIN_MODE + 36 && (x - 12) % 75 < 71) {
+        switch ((x - 12) / 75) {
+        case 0: kin.full_pose = false; if (kin.row >= 3) kin.row = 0; break;
+        case 1: kin.full_pose = true; break;
+        case 2: kin.goal = kin.current; break;
+        case 3:
+            if (kin.solver.result.status != IK_RUNNING) {
+                arm_ik_start(&kin.solver, &kin.goal, live ? snapshot.angles : angles, kin.full_pose);
+                return;
+            }
+            break;
+        }
+    } else return;
+    kin.solver.result.status = IK_IDLE;
+}
+
+static void draw_scene(void)
+{
+    if (page != PAGE_HOME) rect(0, 0, WIDTH, HEIGHT, INK);
+    switch (page) {
+        case PAGE_HOME: draw_home(); break;
+        case PAGE_DIRECT: draw_direct(); break;
+        case PAGE_AI: draw_ai(); break;
+        case PAGE_CONFIG: draw_config(); break;
+        case PAGE_KINEMATICS: draw_kinematics(); break;
+    }
+    turn_overlay();
+}
+
+
+
+static void paint_rows(int first, int limit)
+{
     const uint8_t columns[] = {0, 0, (WIDTH - 1) >> 8, (WIDTH - 1) & 255};
-    int first = full ? 0 : VIEW_TOP;
-    int limit = full ? HEIGHT : VIEW_END;
+
     for (strip_y = first; strip_y < limit; strip_y += STRIP) {
         int end = MIN(strip_y + STRIP, limit) - 1;
         const uint8_t rows[] = {strip_y >> 8, strip_y & 255, end >> 8, end & 255};
@@ -523,9 +919,23 @@ static void paint(bool full, bool new_view)
     }
 }
 
+static void paint(bool full, bool new_view)
+{
+    if (new_view && page == PAGE_DIRECT) {
+        prepare_view();
+        render_view();
+    }
+    paint_rows(full ? 0 : VIEW_TOP, full ? HEIGHT : VIEW_END);
+}
+
 static bool navigate(int x, int y)
 {
     if (page == PAGE_HOME) {
+        if (x >= 268 && y < 46) {
+            sound_on = !sound_on && ai_sound_ready();
+            ai_play_cue(sound_on ? CUE_PICK : CUE_MUTE);
+            return true;
+        }
         if (x >= MENU_LEFT && x < MENU_RIGHT) {
             if (y >= DIRECT_TOP && y < DIRECT_TOP + MODE_HEIGHT) {
                 page = PAGE_DIRECT;
@@ -537,8 +947,32 @@ static bool navigate(int x, int y)
                 page = PAGE_AI;
                 return true;
             }
+            if (y >= CONFIG_TOP && y < CONFIG_TOP + MODE_HEIGHT) {
+                draft = arm_config_get();
+                config_axis = selected;
+                save_failed = false;
+                config_notice = NULL;
+                page = PAGE_CONFIG;
+                return true;
+            }
         }
+    } else if (page == PAGE_DIRECT && x >= 212 && x < 308 && y >= 194 && y < 230) {
+        memset(&kin, 0, sizeof(kin));
+        update_fk();
+        page = PAGE_KINEMATICS;
+        return true;
+    } else if (page == PAGE_KINEMATICS && !live && kin.solver.result.status == IK_SOLVED &&
+               x >= 212 && x < 308 && y >= KIN_APPLY && y < KIN_APPLY + 36) {
+        memcpy(angles, kin.solver.result.degrees, sizeof(angles));
+        target = angles[selected];
+        target_dirty = false;
+        page = PAGE_DIRECT;
+        return true;
     } else if (x >= 12 && x < BACK_RIGHT && y < BACK_BOTTOM) {
+        if (page == PAGE_KINEMATICS) {
+            page = PAGE_DIRECT;
+            return true;
+        }
         if (page == PAGE_AI) ai_leave();
         if (live) arm_bus_monitor(false);
         live = false;
@@ -554,9 +988,14 @@ static void tap(int x, int y)
 {
     if (x < 12 || x >= 308) return;
     choose_target_hint = false;
-    if (live && x >= 174 && y >= 239 && y < 271) {
-        target_dirty = false;
-        arm_bus_zero();
+    if (x >= 174 && y >= 239 && y < 271) {
+        if (live) {
+            target_dirty = false;
+            arm_bus_zero();
+        } else {
+            yaw = HOME_YAW;
+            tilt = HOME_TILT;
+        }
     } else if (y >= 278 && y < 310) {
         int axis = (x - 12) / 50;
         if ((x - 12) % 50 < 46) {
@@ -585,9 +1024,9 @@ static void tap(int x, int y)
         } else if (live && x >= 212) {
             arm_bus_stop();
             target_dirty = false;
-        } else if (live && x >= 112 && x < 206) {
+        } else if (live && x >= 112 && x < 206 && arm_motion_profile(selected).speed_tenths) {
             if (!target_dirty) choose_target_hint = true;
-            else if (snapshot.fresh & (1u << selected)) arm_bus_move(selected, target, speed_tenths);
+            else if (snapshot.fresh & (1u << selected)) arm_bus_move(selected, target);
         }
     }
 }
@@ -601,32 +1040,54 @@ void app_main(void)
     assert(view_pixels && depth);
     ESP_LOGI(TAG, "3D buffers in PSRAM: %u bytes", (unsigned)(count * 4));
     peripherals_init();
+    config_loaded = arm_config_load();
     arm_bus_init();
     ai_init(bus);
+    sound_on = ai_sound_ready();
     paint(true, false);
     gpio_set_level(45, 1);
-    bool down = false, orbit = false, dragging_speed = false;
+    bool down = false, orbit = false;
     int prev_x = 0, prev_y = 0;
     int64_t last_poll = esp_timer_get_time();
     for (;;) {
         int x, y;
         bool pressed = read_touch(&x, &y);
-        bool full = false, new_view = false, speed_changed = false;
+        bool full = false, new_view = false;
+        page_t previous = page;
+        bool meter = false, countdown = false;
+        if (!pressed) config_drag = DRAG_NONE;
         if (pressed && !down && navigate(x, y)) {
-            orbit = dragging_speed = false;
+            if (previous != page) {
+                if (sound_on) ai_play_cue(page == PAGE_HOME || previous == PAGE_KINEMATICS ? CUE_BACK : CUE_ENTER);
+                turn_step = 0;
+                turn_started = esp_timer_get_time();
+            }
+            orbit = false;
             full = true;
             new_view = page == PAGE_DIRECT;
+        } else if (pressed && !down && page == PAGE_KINEMATICS) {
+            tap_kinematics(x, y);
+            full = true;
+        } else if (pressed && page == PAGE_CONFIG) {
+            if (!down) {
+                int prior_axis = config_axis;
+                tap_config(x, y);
+                if (sound_on && config_axis != prior_axis) ai_play_cue(CUE_PICK);
+                full = true;
+            }
+            if (config_drag != DRAG_NONE && adjust_parameter(x, 0)) full = true;
         } else if (pressed && !down && page == PAGE_DIRECT) {
-            dragging_speed = x >= 12 && x < 165 && y >= SPEED_TOP && y < SPEED_BOTTOM;
-            orbit = !dragging_speed && y >= VIEW_TOP && y < VIEW_END &&
-                !(live && x >= 174 && y >= 239);
-            if (!orbit && !dragging_speed) {
+            orbit = y >= VIEW_TOP && y < PROFILE_TOP;
+            if (!orbit) {
                 int axis = selected;
                 float angle = angles[axis];
+                float old_yaw = yaw, old_tilt = tilt;
                 bool was_live = live;
                 tap(x, y);
+                if (sound_on && !live && axis != selected) ai_play_cue(CUE_PICK);
                 full = true;
-                new_view = was_live != live || axis != selected || angle != angles[axis];
+                new_view = was_live != live || axis != selected || angle != angles[axis] ||
+                    old_yaw != yaw || old_tilt != tilt;
             }
         } else if (pressed && orbit && page == PAGE_DIRECT) {
             yaw += (x - prev_x) * 0.018f;
@@ -646,17 +1107,12 @@ void app_main(void)
             if (ai_state.authorized != current.authorized ||
                 ai_state.state != current.state || ai_state.action != current.action ||
                 ai_state.proposal != current.proposal || ai_state.result != current.result) full = true;
+            meter = ai_state.samples / (AI_RATE/10) != current.samples / (AI_RATE/10);
+            countdown = ai_state.seconds_left != current.seconds_left;
             ai_state = current;
         }
-        if (pressed && dragging_speed && page == PAGE_DIRECT) {
-            int span = SPEED_RIGHT - SPEED_LEFT;
-            int offset = MAX(0, MIN(span, x - SPEED_LEFT));
-            int step = (offset * SPEED_STEPS + span / 2) / span;
-            int speed = ARM_SPEED_MIN_TENTHS + step * 5;
-            speed_changed = speed != speed_tenths;
-            speed_tenths = speed;
-        }
         if (pressed) { prev_x = x; prev_y = y; }
+        bool down_before = down;
         down = pressed;
         int64_t now = esp_timer_get_time();
         if (live && (full || now - last_poll >= 100000)) {
@@ -664,7 +1120,15 @@ void app_main(void)
             if (latest.fresh != snapshot.fresh || latest.message != snapshot.message ||
                 latest.zeroed != snapshot.zeroed ||
                 (!latest.fresh && latest.rx_bytes != snapshot.rx_bytes)) full = true;
+            if (page == PAGE_KINEMATICS) {
+                if (latest.zeroed != snapshot.zeroed) {
+                    kin.ready = false;
+                    kin.solver.result.status = IK_IDLE;
+                }
+                if (memcmp(snapshot.angles, latest.angles, sizeof(latest.angles))) full = true;
+            }
             snapshot = latest;
+            if (page == PAGE_KINEMATICS) update_fk();
             for (int i = 0; i < AXES; ++i) {
                 if ((snapshot.fresh & (1u << i)) && fabsf(angles[i] - snapshot.angles[i]) >= 0.03f) {
                     angles[i] = snapshot.angles[i];
@@ -675,10 +1139,29 @@ void app_main(void)
             if (!target_dirty) target = angles[selected];
             last_poll = now;
         }
-        if (full || new_view || speed_changed) paint(full, new_view);
+        if (page == PAGE_KINEMATICS && kin.solver.result.status == IK_RUNNING) {
+            if (arm_ik_step(&kin.solver, 24) != IK_RUNNING) full = true;
+        }
+        // Animation never sleeps or queues. A new gesture ends it immediately.
+        int prior_step = turn_step;
+        if (turn_started) {
+            int64_t elapsed = now - turn_started;
+            if (elapsed >= 182000 || (pressed && previous == page && !down_before)) {
+                turn_started = 0;
+                turn_step = 0;
+            } else {
+                turn_step = 1 + (int)(elapsed / 26000);
+            }
+        }
+        if (full || new_view) paint(full, new_view);
+        if (previous != page) turn_started = esp_timer_get_time();
+        if (!full) {
+            if (turn_step != prior_step) paint_rows(0, 43);
+            if (page == PAGE_AI && ai_state.authorized) {
+                if (countdown && ai_state.action) paint_rows(184, 208);
+                if (meter && !ai_state.action) paint_rows(294, 340);
+            }
+        }
         vTaskDelay(pdMS_TO_TICKS(6));
     }
 }
-
-
-

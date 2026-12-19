@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 930 824" fill="#0b0a0c" aria-hidden="true">
+<defs>
+ <pattern id="d" width="7" height="7" patternTransform="rotate(26)" patternUnits="userSpaceOnUse"><rect width="7" height="7" fill="#fffaf0"/><circle cx="2" cy="2" r="2.3"/></pattern>
+ <pattern id="h" width="10" height="10" patternTransform="rotate(45)" patternUnits="userSpaceOnUse"><rect width="10" height="10" fill="#fffaf0"/><rect width="4" height="10"/></pattern>
+ <path id="flash" d="M-48 0L-9-8 0-64 8-10 44 0 7 8-2 51-10 8Z"/>
+ <g id="bolt"><circle r="9"/><path d="M-4 -4h7l2 5-4 4h-5l-1-5Z" fill="#fffaf0"/><path d="M-4-2H1L4 2H-1Z"/></g>
+ <g id="hub">
+  <circle r="122" stroke="#fffaf0" stroke-width="14"/>
+  <circle r="111" fill="#fffaf0"/>
+  <path d="M-107 25A110 110 0 0 0 87 69L93-8-16 53Z" fill="url(#d)"/>
+  <circle r="89"/><circle r="79" fill="#fffaf0"/>
+  <circle cx="4" cy="6" r="75"/>
+  <path d="M-71-12A74 74 0 0 1 22-64L16-46Q-40-57-54-11Z" fill="#ee1233"/>
+  <path d="M45-43A63 63 0 0 1 4 66L5 56Q62 39 45-43Z" fill="#fffaf0"/>
+  <path d="M-37-18L-4-39 32-24 38 16 5 42-32 25Z" fill="#fffaf0"/>
+  <path d="M-23-11L-2-28 22-16 26 12 4 28-21 16Z"/>
+  <path d="M-20-10L-2-24 17-15-2-9-19 7Z" fill="url(#d)"/>
+  <g transform="rotate(16)">
+    <use href="#bolt" y="-100"/><use href="#bolt" y="100"/><use href="#bolt" x="-100"/><use href="#bolt" x="100"/>
+    <use href="#bolt" x="-71" y="-71"/><use href="#bolt" x="71" y="-71"/><use href="#bolt" x="71" y="71"/><use href="#bolt" x="-71" y="71"/>
+  </g>
+ </g>
+ <g id="cpu">
+  <path d="M-76-100H72L101-73V77L77 101H-76L-100 75V-76Z" stroke="#fffaf0" stroke-width="15"/>
+  <g stroke="#fffaf0" stroke-width="9" fill="none">
+    <path id="legs" d="M-60-76V-107M-40-76V-107M-20-76V-107M0-76V-107M20-76V-107M40-76V-107M60-76V-107"/>
+    <use href="#legs" transform="rotate(90)"/><use href="#legs" transform="rotate(180)"/><use href="#legs" transform="rotate(-90)"/>
+  </g>
+  <rect x="-78" y="-78" width="156" height="156" fill="#fffaf0"/><rect x="-69" y="-69" width="138" height="138"/>
+  <path d="M-65 41L66-63V61H-65Z" fill="url(#d)"/>
+  <rect x="-54" y="-54" width="108" height="108" fill="#fffaf0"/>
+  <path d="M-1-46H36L5-7H33L-30 51-12 8H-38Z" fill="#ee1233"/>
+  <circle cx="-60" cy="-61" r="4.5" fill="#fffaf0"/>
+ </g>
+</defs>
+<!-- Technical illustration, four-bar housing and loom -->
+<g stroke-linejoin="round">
+ <path d="M804 215C959 214 918 346 811 463Q715 569 762 748" stroke="#fffaf0" stroke-width="43" fill="none"/>
+ <path d="M804 215C959 214 918 346 811 463Q715 569 762 748" stroke="#0b0a0c" stroke-width="29" fill="none"/>
+ <path d="M803 222C940 220 917 342 800 459Q704 562 747 718" stroke="#fffaf0" stroke-width="3.5" fill="none" stroke-dasharray="8 9"/>
+ <path d="M552 654L614 184 731 104 834 202 789 353 720 461 700 671Z" stroke="#fffaf0" stroke-width="18"/>
+ <g transform="translate(687 170) rotate(13)">
+  <path d="M-156 454V107L-76 51 10 115 50 462Z" stroke="#0b0a0c" stroke-width="10"/>
+  <path d="M-150 441V160L-92 122V444Z" fill="#fffaf0"/>
+  <path d="M-129 442V106H-94V430Z" fill="url(#h)"/>
+  <path d="M-79 20L73-19 133 66 134 181 83 309 125 447 78 521H-108L-141 396-91 270Z" stroke="#0b0a0c" stroke-width="10"/>
+  <path d="M-70 49H59L102 88 92 188 29 307 66 429 36 472H-105L-116 400-65 269Z" fill="#fffaf0"/>
+  <path d="M-72 75L102 121 66 196-55 257Z" fill="url(#d)"/>
+  <path d="M-70 96L82 126-62 199Z"/>
+  <path d="M-77 419L-48 291 77 192 23 304 52 425Z" fill="url(#d)"/>
+  <path d="M-46 328L22 240 6 308 32 382Z" fill="#ee1233"/>
+  <path d="M83 133L111 132 96 230 35 304Z" fill="#fffaf0"/>
+  <path d="M-84 380H42L62 403H-96Z"/>
+  <path d="M-51 271L-10 206M-50 298L-4 226M-62 339L1 243" stroke="#0b0a0c" stroke-width="8"/>
+  <use href="#bolt" x="-64" y="356"/><use href="#bolt" x="27" y="393"/>
+ </g>
+ <!-- counterweight and table mount -->
+ <path d="M401 837L413 683 484 552 597 502 717 533 804 610 850 762 958 793V868Z" stroke="#fffaf0" stroke-width="19"/>
+ <path d="M596 513L702 535 791 617 827 739 730 702Z" fill="#fffaf0"/>
+ <path d="M726 567L789 623 824 739 764 683Z" fill="url(#d)"/>
+ <path d="M666 577L762 650 805 739 724 731Z"/>
+ <path d="M415 705L665 670 740 781 694 825H338L369 767Z" stroke="#fffaf0" stroke-width="11"/>
+ <path d="M433 725L664 708 694 763 397 788Z" fill="#fffaf0"/>
+ <path d="M439 730L521 725 462 784 401 787Z" fill="#ee1233"/>
+ <path d="M682 672L804 724 895 839H604Z"/>
+ <path d="M710 708L765 725 839 805 746 779Z" fill="url(#d)"/>
+ <path d="M303 829L354 786 698 761 839 820Z"/>
+ <path d="M384 799L683 775 739 799 335 826Z" fill="#fffaf0"/>
+ <use href="#hub" transform="translate(560 651) rotate(-14) scale(1.12)"/>
+ <!-- dorsal cable -->
+ <g fill="none">
+ <path d="M301 258C278 102 397 101 485 88Q585 73 691 176" stroke="#fffaf0" stroke-width="39"/>
+ <path d="M301 258C278 102 397 101 485 88Q585 73 691 176" stroke="#0b0a0c" stroke-width="25"/>
+ <path d="M291 263C264 121 380 80 454 82Q590 67 691 176" stroke="#0b0a0c" stroke-width="7"/>
+ <path d="M306 238C287 113 400 105 487 92Q582 81 691 176" stroke="#fffaf0" stroke-width="5" stroke-dasharray="8 9"/>
+ </g>
+ <!-- diagonal forearm -->
+ <g transform="translate(273 316) rotate(-20)">
+  <path d="M-63-30L3-99 162-99 188-82 365-83 403-123 500-87 505 86 419 132 346 105 235 79 120 74 83 112-32 82Z" stroke="#fffaf0" stroke-width="16"/>
+  <path d="M-25-12L14-86H148L179-70 352-72 363-56H109L60-24Z" fill="#fffaf0"/>
+  <path d="M-23-14L28-76H122L55-19Z" fill="url(#d)"/>
+  <path d="M74-42L319-45 397 31 356 77 258 54 113 55 59 71Z" fill="#fffaf0"/>
+  <path d="M82 39L327-30 371 10 353 73 265 51 130 50 73 83Z" fill="url(#d)"/>
+  <path d="M114-27H321L336 27H85Z"/>
+  <path d="M75-28H98L71 26H51Z" fill="#ee1233"/>
+  <text x="120" y="16" style="font:italic 43px Impact,Arial Black,sans-serif;letter-spacing:2px" fill="#fffaf0">AXIS<tspan fill="#ff2746">HUB</tspan></text>
+  <path d="M167 63H236L333 93H309Z" fill="#fffaf0"/>
+  <path d="M85 66L132 63 107 81H58Z" fill="#ee1233"/>
+  <use href="#bolt" x="119" y="-67"/><use href="#bolt" x="294" y="40"/>
+ </g>
+ <path d="M670 38Q795 14 846 122L844 215 793 273 702 298 651 160Z" stroke="#fffaf0" stroke-width="15"/>
+ <path d="M743 61L805 88 833 138 779 141Z" fill="url(#d)"/>
+ <path d="M778 186L831 156 826 204 776 258 737 268Z" fill="#fffaf0"/>
+ <use href="#hub" transform="translate(676 167) rotate(8) scale(1.07)"/>
+ <!-- wrist, parallel gripper and chip -->
+ <g transform="translate(277 321) rotate(32)">
+  <path d="M-91 9L-80-38H92V121L51 151H-60L-92 104Z" stroke="#fffaf0" stroke-width="15"/>
+  <path d="M-70 16H78V91L45 128H-39L-70 100Z" fill="url(#d)"/>
+  <path d="M-64 92H75L51 126H-36Z" fill="#ee1233"/>
+  <path d="M-107 101H103L142 156V248L102 296H64L79 257 105 232V183L62 162H-58L-100 181V234L-77 251-59 300H-100L-143 243V147Z" stroke="#fffaf0" stroke-width="14"/>
+  <path d="M-132 161L-102 119H84L69 144H-73L-114 175V232L-93 266-132 235Z" fill="#fffaf0"/>
+  <path d="M97 119L129 161V229L119 240V171L92 147Z" fill="url(#h)"/>
+  <path d="M-64 109H39L16 139H-89Z" fill="url(#d)"/>
+  <use href="#bolt" x="-108" y="144"/><use href="#bolt" x="101" y="153"/>
+  <use href="#cpu" transform="translate(0 292) scale(.77)"/>
+ </g>
+ <use href="#hub" transform="translate(271 317) rotate(-10) scale(.78)"/>
+ <g fill="#fffaf0">
+ <use href="#flash" transform="translate(143 189) rotate(12) scale(.95)"/>
+ <use href="#flash" transform="translate(82 273) rotate(-6) scale(.43)"/>
+ <use href="#flash" transform="translate(427 443) rotate(19) scale(.65)"/>
+ </g>
+</g></svg>
